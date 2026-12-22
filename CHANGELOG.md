@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/cfassoni/github-app/compare/v0.3.0...v0.3.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* harden git arguments and gh policy ([e05a00f](https://github.com/cfassoni/github-app/commit/e05a00fbceb5d870b83fee58ccaeb4d5d8a0f162))
+* harden git arguments and gh policy ([a061673](https://github.com/cfassoni/github-app/commit/a06167321b802fd6e1a583370d15fbfb81f21a47))
+
 ## [0.3.0](https://github.com/cfassoni/github-app/compare/v0.2.0...v0.3.0) (2026-12-22)
 
 

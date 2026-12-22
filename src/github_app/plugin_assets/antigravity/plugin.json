@@ -2,7 +2,7 @@
   "name": "github-app",
   "displayName": "GitHub App Auth",
   "description": "Policy-enforced GitHub App MCP server for authenticated remote Git operations and GitHub CLI commands outside the terminal sandbox.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "logo": "assets/logo.svg",
   "author": {
     "name": "Celso Fassoni",
