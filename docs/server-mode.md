@@ -31,15 +31,34 @@ One assumption is unproven: that a Claude cloud session can push to a custom Git
 
 ## 3. Architecture
 
-```text
- Agent sandbox (cloud)                      VPS (Docker)
-┌─────────────────────┐          ┌───────────────────────────────────┐
-│ git ────────────────┼─ HTTPS ─►│ proxy (TLS)                       │
-│                     │          │  └─ app: /git  /mcp  web          │        github.com
-│ agent ── MCP ───────┼─ HTTPS ─►│      ├─ SQLite volume ────────────┼─ HTTPS ─►
-└─────────────────────┘          │      ├─ master key (secret file)  │
-   holds only a client token     │      └─ runner: gh only           │
-                                 └───────────────────────────────────┘
+```mermaid
+flowchart LR
+    person["Person's browser"]
+
+    subgraph sandbox["Agent sandbox (cloud)"]
+        git["git"]
+        agent["Agent"]
+    end
+
+    subgraph vps["VPS (Docker)"]
+        proxy["Proxy<br/>TLS"]
+        app["App<br/>/git, /mcp, web"]
+        runner["Runner<br/>gh only"]
+        db[("SQLite volume")]
+        key["Master key<br/>secret file"]
+    end
+
+    github["github.com"]
+
+    git -->|"HTTPS"| proxy
+    agent -->|"MCP over HTTPS"| proxy
+    person -->|"HTTPS"| proxy
+    proxy --> app
+    app --> db
+    app --> key
+    app --> runner
+    app -->|"HTTPS"| github
+    runner -->|"HTTPS"| github
 ```
 
 - **app**: Python ASGI service started by `github-app serve`. Single instance.
