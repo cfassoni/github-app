@@ -20,6 +20,11 @@ Use the `github-app` MCP server when working with GitHub repositories so authent
 | `git_push` | Push commits subject to profile policy guardrails. | `cwd`, optional `remote`, `refspecs`, `set_upstream`, `force`, `force_with_lease`, `delete` |
 | `gh_run` | Run any permitted `gh` command via direct `argv`. | `cwd`, `args`, optional `body`, `body_flag`, `profile` |
 
+## Routing & Credential Boundary
+
+- Use these MCP tools instead of running `git clone`, `git fetch`, `git pull`, `git push`, or `gh` in the shell. Keep local-only Git commands (`git status`, `git add`, `git commit`, `git diff`, `git switch`, `git log`) in the shell.
+- Never read or modify `~/.config/github-app/profiles.json`, `~/.cache/github-app/`, or `.pem` files.
+
 ## Operational Patterns
 
 ### 1. Check Profile Binding First
