@@ -38,6 +38,7 @@ Standard MCP client configuration (`mcp_config.json`):
 
 - **Human-Only Config Boundary:** Profile creation, `.env` import, and policy mutations (`github-app profile ...`) are CLI-only and never exposed as MCP tools.
 - **No Shell Execution:** All `git` and `gh` invocations use direct `argv` execution (`shell=False`).
-- **Multiline Body Safety:** `gh_run` accepts `body` text and writes it to a temporary UTF-8 file passed via `--body-file` (or custom `body_flag`), removing the temp file in a `finally` block.
+- **No Option Injection:** Remotes, refspecs, branches, and repositories that start with `-` are rejected, so they cannot become Git options such as `--upload-pack`.
+- **Multiline Body Safety:** `gh_run` accepts `body` text and writes it to a temporary UTF-8 file passed via `body_flag` (`--body-file` by default, or `--notes-file`, `--input`, `-F`), removing the temp file in a `finally` block. An `--input` body is checked against the policy first.
 - **Live Merge Target Verification:** When `allow_merge_branches` permits `gh pr merge`, the server queries `gh pr view --json baseRefName` before execution and blocks merges targeting disallowed branches.
 - **Mandatory Redaction:** All tool outputs and errors are scrubbed via `redact_secrets` before returning over `stdout`.

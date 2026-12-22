@@ -111,7 +111,7 @@ Each profile in `~/.config/github-app/profiles.json` inherits restrictive defaul
 | `allow_force_push` | `false` | Permits `--force`, `--force-with-lease`, or `+refspec` pushes when `true`. |
 | `allow_delete_remote_branch` | `false` | Permits `--delete` or `:branch` remote deletions when `true` (protected branches remain blocked). |
 
-Always denied by policy: `gh auth *`, `gh repo delete`, `gh secret`/`gh variable` mutations (only `list` is permitted), and direct `gh api` equivalents (`PUT repos/*/*/pulls/*/merge`, `DELETE repos/*/*`, mutating calls on secrets/variables endpoints, `PATCH`/`DELETE` on protected `git/refs/heads/*`, and GraphQL `mergePullRequest`/`deleteRepository`).
+Always denied by policy: `gh auth *`, `gh alias`/`extension`/`config` changes, flags that read local files (use the `gh_run` `body` parameter), `gh repo delete`, `gh secret`/`gh variable` mutations (only `list` is permitted), and direct `gh api` equivalents (`PUT repos/*/*/pulls/*/merge`, `DELETE repos/*/*`, mutating calls on secrets/variables endpoints, `PATCH`/`DELETE` on protected `git/refs/heads/*`, and GraphQL `mergePullRequest`/`deleteRepository`).
 
 Inspect, override, or reset a profile's policy:
 

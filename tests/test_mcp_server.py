@@ -475,3 +475,61 @@ def test_call_tool_unexpected_exception_is_redacted(monkeypatch: pytest.MonkeyPa
     assert res["isError"] is True
     assert "top-secret-runtime-val" not in res["content"][0]["text"]
     assert "[REDACTED]" in res["content"][0]["text"]
+
+
+def test_git_fetch_does_not_execute_injected_upload_pack(mcp_env: dict[str, Path]) -> None:
+    res = _call_tool(
+        "git_fetch",
+        {
+            "cwd": str(mcp_env["repo"]),
+            "remote": "--upload-pack=touch INJECTED;false",
+            "refspec": ".",
+        },
+    )
+    assert res["isError"] is True
+    assert not (mcp_env["repo"] / "INJECTED").exists()
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("git_fetch", {"remote": "--upload-pack=x"}),
+        ("git_fetch", {"refspec": "--upload-pack=x"}),
+        ("git_pull", {"remote": "--upload-pack=x"}),
+        ("git_pull", {"branch": " --upload-pack=x"}),
+        ("git_push", {"remote": "--receive-pack=x"}),
+        ("git_push", {"refspecs": ["--mirror"]}),
+        ("git_clone", {"repository": "--upload-pack=x"}),
+        ("github_app_init", {"repository": "--upload-pack=x"}),
+    ],
+)
+def test_git_tools_reject_option_like_values(
+    mcp_env: dict[str, Path], tool: str, arguments: dict[str, Any]
+) -> None:
+    res = _call_tool(tool, {"cwd": str(mcp_env["repo"]), "profile": "demo", **arguments})
+    assert res["isError"] is True
+    assert "must not start with '-'" in res["content"][0]["text"]
+
+
+def test_gh_run_validates_body_flag_and_input_body(
+    mcp_env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(urllib.request, "urlopen", _mock_token_urlopen())
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gh")
+    base = {"cwd": str(mcp_env["repo"]), "profile": "demo"}
+
+    bad_flag = _call_tool(
+        "gh_run", {**base, "args": ["pr", "create"], "body": "x", "body_flag": "--repo"}
+    )
+    assert "'body_flag' must be one of" in bad_flag["content"][0]["text"]
+
+    blocked = _call_tool(
+        "gh_run",
+        {
+            **base,
+            "args": ["api", "graphql"],
+            "body": '{"query": "mutation { mergePullRequest }"}',
+            "body_flag": "--input",
+        },
+    )
+    assert "deny_gh_api_graphql" in blocked["content"][0]["text"]

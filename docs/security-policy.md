@@ -43,30 +43,33 @@ Policy overrides live under the optional `"policy"` key of each profile in `~/.c
 
 1. **`deny_force_push`**: Blocks `force=True`, `force_with_lease=True`, and `+refspec` unless `allow_force_push` is `true`.
 2. **`deny_delete_remote_branch`**: Blocks `delete=True` and `:branch` refspecs unless `allow_delete_remote_branch` is `true`.
-3. **`unresolved_push_target`**: Fails closed when destination branch cannot be resolved (for example, detached `HEAD` without an explicit refspec).
+3. **`unresolved_push_target`**: Fails closed when destination branch cannot be resolved (for example, detached `HEAD` without an explicit refspec, wildcard refspecs, or the matching refspec `:`).
 4. **`protected_branch`**: Blocks pushes targeting any branch in `protected_branches` (including `refs/heads/<branch>` and `src:<branch>` refspecs), even if force-push or remote branch deletion is enabled.
 
 ### GitHub CLI (`validate_gh_args`)
 
+- **`ambiguous_gh_args`**: Blocks flags other than `--repo` placed before the command, or before the subcommand of a governed command, because `gh` could run a different command than the one validated.
+- **`deny_gh_code_execution`**: Blocks `gh alias`, `gh extension`, and `gh config` subcommands except read-only ones, and Git flags passed after `--` in `gh repo clone|fork`.
+- **`deny_gh_local_file`**: Blocks flags that read local files: `--body-file`, `--notes-file`, `--input`, and `key=@file` values. Pass the content in the `gh_run` `body` parameter instead. Positional file arguments, such as release assets, are not covered.
 - **`deny_gh_auth`**: Blocks all `gh auth *` subcommands.
 - **`deny_gh_repo_delete`**: Blocks `gh repo delete`.
 - **`deny_gh_secret_variable_mutation`**: Blocks all `gh secret` and `gh variable` subcommands except read-only `list`.
 - **`deny_gh_pr_merge` / `deny_gh_pr_merge_branch` / `unresolved_pr_base`**:
   - Denied when `allow_merge_branches` is empty.
   - When `allow_merge_branches` is non-empty, requires a live `pr_base_resolver` check against the PR's `baseRefName`. Fails closed if resolution fails or if `baseRefName` is not in `allow_merge_branches`.
-- **Surgical `gh api` Denylist**:
+- **Surgical `gh api` Denylist** (absolute URLs, percent-encoding, dot segments, and `/repositories/{id}` paths are normalized first):
   - `deny_gh_api_pr_merge`: Blocks `PUT repos/{owner}/{repo}/pulls/{number}/merge`.
   - `deny_gh_api_repo_delete`: Blocks `DELETE repos/{owner}/{repo}`.
   - `deny_gh_api_secrets_variables`: Blocks `POST`/`PUT`/`PATCH`/`DELETE` on `*/actions/secrets*`, `*/actions/variables*`, `*/dependabot/secrets*`, `*/codespaces/secrets*`, and `*/environments/*/secrets|variables*`.
-  - `deny_gh_api_protected_ref`: Blocks `PATCH`/`DELETE` on `repos/{owner}/{repo}/git/refs/heads/<protected_branch>`.
-  - `deny_gh_api_graphql`: Blocks GraphQL `mergePullRequest` and `deleteRepository` mutations.
+  - `deny_gh_api_protected_ref`: Blocks `PATCH`/`DELETE` on `repos/{owner}/{repo}/git/refs/heads/<protected_branch>`. Also blocks `merges`, `merge-upstream`, and `contents` writes unless they name an explicit, non-protected branch.
+  - `deny_gh_api_graphql`: Blocks GraphQL mutations that merge PRs, delete repositories, or write to existing branches: `mergePullRequest`, `enablePullRequestAutoMerge`, `enqueuePullRequest`, `deleteRepository`, `mergeBranch`, `createCommitOnBranch`, `updateRef(s)`, and `deleteRef`. These apply to every branch.
 
 ## Mandatory Secret Redaction (`redact_secrets`)
 
 All sensitive material is replaced with `[REDACTED]`:
 
 - Explicit runtime secret values passed via `extra_secrets` (such as active installation tokens or JWTs).
-- GitHub tokens: `ghs_*`, `ghp_*`, `gho_*`, `ghu_*`, `github_pat_*`.
+- GitHub tokens, including the stateless `ghs_APPID_JWT` format: `ghs_*`, `ghp_*`, `gho_*`, `ghu_*`, `ghr_*`, `github_pat_*`.
 - Signed JWTs (`eyJ...`).
 - PEM private key blocks (`-----BEGIN ... PRIVATE KEY-----` through `-----END ... PRIVATE KEY-----`).
 

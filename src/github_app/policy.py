@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import parse_qsl, unquote
 
 DEFAULT_PROTECTED_BRANCHES: tuple[str, ...] = ("main", "master")
 ALLOWED_POLICY_KEYS: frozenset[str] = frozenset(
@@ -21,7 +23,8 @@ _PEM_RE = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
 )
 _GH_TOKEN_RE = re.compile(
-    r"\b(?:gh[psou]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,})\b"
+    r"\b(?:gh[psour]_[A-Za-z0-9_]{10,}(?:[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)?"
+    r"|github_pat_[A-Za-z0-9_]{10,})"
 )
 _JWT_RE = re.compile(
     r"\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b"
@@ -64,7 +67,36 @@ _GH_VALUE_FLAGS = frozenset(
         "--match-head-commit",
         "--subject",
         "--merge-method",
+        "--author-email",
     }
+)
+# Value flags elsewhere, but boolean strategy flags in `gh pr merge`.
+_GH_PR_MERGE_BOOL_FLAGS = frozenset({"-s", "-m"})
+
+# Flags whose next token is literal text and must not be parsed as another flag.
+_GH_TEXT_FLAGS = frozenset({"-b", "--body", "-t", "--title", "--notes", "--subject"})
+_GH_FILE_FLAGS = frozenset({"--body-file", "--notes-file", "--input"})
+_GH_SHORT_VALUE_FLAGS = frozenset("btBRq")
+
+# Commands that run, or configure gh to run, arbitrary programs on the host.
+_GH_READ_ONLY_SUBCOMMANDS: dict[str, frozenset[str]] = {
+    "alias": frozenset({"list", "ls"}),
+    "config": frozenset({"get", "list", "ls"}),
+    "extension": frozenset({"list", "ls", "search"}),
+    "extensions": frozenset({"list", "ls", "search"}),
+    "ext": frozenset({"list", "ls", "search"}),
+}
+_GH_GOVERNED_COMMANDS = frozenset({"pr", "repo", "secret", "variable", *_GH_READ_ONLY_SUBCOMMANDS})
+
+_DENIED_GRAPHQL_MUTATIONS = (
+    "mergepullrequest",
+    "deleterepository",
+    "mergebranch",
+    "createcommitonbranch",
+    "updateref",
+    "deleteref",
+    "enablepullrequestautomerge",
+    "enqueuepullrequest",
 )
 
 _GH_API_VALUE_FLAGS = frozenset(
@@ -78,6 +110,7 @@ _GH_API_VALUE_FLAGS = frozenset(
         "--template",
         "--cache",
         "--preview",
+        "-p",
         "-R",
         "--repo",
     }
@@ -174,7 +207,7 @@ def load_effective_policy(profile: dict[str, Any]) -> Policy:
 
 
 def _normalize_branch_name(ref: str) -> str:
-    return ref.strip().lstrip("+").removeprefix("refs/heads/")
+    return ref.strip().lstrip("+").removeprefix("refs/").removeprefix("heads/")
 
 
 def validate_git_push(
@@ -209,13 +242,19 @@ def validate_git_push(
     if specs:
         for spec in specs:
             cleaned = spec.strip().lstrip("+")
+            if cleaned == ":" or "*" in cleaned:
+                raise PolicyViolationError(
+                    rule="unresolved_push_target",
+                    message=f"Refspec '{spec}' can match several destination branches",
+                    remediation="Specify an explicit destination branch refspec.",
+                )
             if ":" in cleaned:
                 src, dst = cleaned.split(":", 1)
                 raw_target = dst or src
             else:
                 raw_target = cleaned
             target = _normalize_branch_name(raw_target)
-            if target in ("", "HEAD"):
+            if target in ("", "HEAD", "@"):
                 if not current_branch or current_branch.strip() == "HEAD":
                     raise PolicyViolationError(
                         rule="unresolved_push_target",
@@ -242,7 +281,10 @@ def validate_git_push(
             )
 
 
-def _extract_gh_positionals_and_repo(args: list[str]) -> tuple[list[str], str | None]:
+def _extract_gh_positionals_and_repo(
+    args: list[str],
+    value_flags: frozenset[str] = _GH_VALUE_FLAGS,
+) -> tuple[list[str], str | None]:
     positionals: list[str] = []
     repo_flag: str | None = None
     idx = 0
@@ -267,7 +309,7 @@ def _extract_gh_positionals_and_repo(args: list[str]) -> tuple[list[str], str | 
             idx += 1
             continue
         if arg.startswith("-"):
-            if arg in _GH_VALUE_FLAGS and idx + 1 < len(args):
+            if arg in value_flags and idx + 1 < len(args):
                 idx += 2
             else:
                 idx += 1
@@ -277,18 +319,139 @@ def _extract_gh_positionals_and_repo(args: list[str]) -> tuple[list[str], str | 
     return positionals, repo_flag
 
 
-def _validate_gh_api(policy: Policy, args: list[str]) -> None:
+def _reject_hidden_command(args: list[str]) -> None:
+    """Require the command, and governed subcommands, before any flag except --repo.
+
+    gh may consume a value after a flag that this parser treats as boolean, which would
+    make the validated command differ from the executed one.
+    """
+    names: list[str] = []
+    idx = 0
+    while idx < len(args):
+        arg = args[idx]
+        if arg in ("-R", "--repo"):
+            idx += 2
+            continue
+        if arg.startswith(("-R", "--repo=")):
+            idx += 1
+            continue
+        if arg.startswith("-"):
+            if all(rest.startswith("-") for rest in args[idx + 1 :]):
+                return
+            raise PolicyViolationError(
+                rule="ambiguous_gh_args",
+                message=f"Flag '{arg}' precedes the gh command or subcommand",
+                remediation="Put the command and subcommand first, followed by their flags.",
+            )
+        names.append(arg.lower())
+        if len(names) == 2 or names[0] not in _GH_GOVERNED_COMMANDS:
+            return
+        idx += 1
+
+
+def _deny_local_file(flag: str) -> PolicyViolationError:
+    return PolicyViolationError(
+        rule="deny_gh_local_file",
+        message=f"Reading a local file through '{flag}' is denied by policy",
+        remediation="Pass the content in the gh_run 'body' parameter.",
+    )
+
+
+def _reject_local_files(cmd: str, args: list[str]) -> None:
+    """Block flags that make a non-api gh command read a local file."""
+    idx = 0
+    while idx < len(args) and args[idx] != "--":
+        arg = args[idx]
+        if arg in _GH_TEXT_FLAGS:
+            idx += 2
+            continue
+        idx += 1
+        if cmd == "workflow":
+            # Here -F/--field is a typed key=value pair and only '@' values read files.
+            if arg in ("-F", "--field"):
+                pair = args[idx] if idx < len(args) else ""
+            elif arg.startswith(("-F", "--field=")):
+                pair = arg
+            else:
+                continue
+            if "=@" in pair:
+                raise _deny_local_file(arg)
+            continue
+        if arg.split("=", 1)[0] in _GH_FILE_FLAGS:
+            raise _deny_local_file(arg)
+        if arg.startswith("-") and not arg.startswith("--"):
+            for char in arg[1:]:
+                if char == "F":
+                    raise _deny_local_file(arg)
+                if char in _GH_SHORT_VALUE_FLAGS:
+                    break
+
+
+def _normalize_api_endpoint(endpoint: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """Return canonical path segments and query pairs for any endpoint spelling gh accepts."""
+    path, _, query = endpoint.split("#", 1)[0].partition("?")
+    if "://" in path:
+        path = path.split("://", 1)[1].partition("/")[2]
+    parts: list[str] = []
+    for segment in unquote(path).split("/"):
+        if segment == "..":
+            del parts[-1:]
+        elif segment not in ("", "."):
+            parts.append(segment)
+    if [p.lower() for p in parts[:2]] == ["api", "v3"]:
+        parts = parts[2:]
+    elif [p.lower() for p in parts] == ["api", "graphql"]:
+        parts = parts[1:]
+    if len(parts) > 1 and parts[0].lower() == "repositories":
+        # /repositories/{id}/... is an alias of /repos/{owner}/{repo}/...
+        parts = ["repos", "repositories", *parts[1:]]
+    return parts, parse_qsl(query)
+
+
+def _api_branch_field(method: str, parts: list[str]) -> str | None:
+    """Return the request field naming the branch written by a REST call, if any."""
+    if len(parts) < 4 or parts[0] != "repos":
+        return None
+    if method == "POST" and parts[3:] == ["merges"]:
+        return "base"
+    if method == "POST" and parts[3:] == ["merge-upstream"]:
+        return "branch"
+    if method in ("PUT", "DELETE") and parts[3] == "contents":
+        return "branch"
+    return None
+
+
+def _is_writable_branch(policy: Policy, value: str) -> bool:
+    # gh expands '{branch}' and ':branch' placeholders, and '@' reads the value from a file.
+    if not value or "{" in value or value.startswith((":", "@")):
+        return False
+    return _normalize_branch_name(value) not in policy.protected_branches
+
+
+def _validate_gh_api(policy: Policy, args: list[str], input_body: str | None) -> None:
     api_idx = next(i for i, a in enumerate(args) if a.lower() == "api")
-    rest = args[api_idx + 1 :]
+    rest = args[:api_idx] + args[api_idx + 1 :]
 
     explicit_method: str | None = None
-    has_body_input = False
+    has_body_input = input_body is not None
     endpoint: str | None = None
-    field_values: list[str] = []
+    raw_fields: list[str] = []
+    file_flag: str | None = None
+
+    def add_field(flag: str, value: str) -> None:
+        nonlocal has_body_input, file_flag
+        has_body_input = True
+        raw_fields.append(value)
+        typed = flag in ("-F", "--field")
+        if flag == "--input" or (typed and "=@" in value and value.split("=", 1)[1][:1] == "@"):
+            file_flag = flag
 
     idx = 0
     while idx < len(rest):
         arg = rest[idx]
+        if arg.startswith("-i") and len(arg) > 2:
+            # -i is boolean, so gh accepts it bundled with another short flag (-iXDELETE).
+            arg = f"-{arg[2:]}"
         if arg == "--":
             if endpoint is None and idx + 1 < len(rest):
                 endpoint = rest[idx + 1]
@@ -305,25 +468,19 @@ def _validate_gh_api(policy: Policy, args: list[str]) -> None:
             idx += 1
             continue
         if arg.startswith("-X") and len(arg) > 2:
-            explicit_method = arg[2:].upper()
+            explicit_method = arg[2:].removeprefix("=").upper()
             idx += 1
             continue
         if arg in ("-f", "--raw-field", "-F", "--field", "--input"):
-            has_body_input = True
-            if idx + 1 < len(rest):
-                field_values.append(rest[idx + 1])
-                idx += 2
-                continue
-            idx += 1
+            add_field(arg, rest[idx + 1] if idx + 1 < len(rest) else "")
+            idx += 2
             continue
         if arg.startswith(("--raw-field=", "--field=", "--input=")):
-            has_body_input = True
-            field_values.append(arg.split("=", 1)[1])
+            add_field(*arg.split("=", 1))
             idx += 1
             continue
         if arg.startswith(("-f", "-F")) and len(arg) > 2:
-            has_body_input = True
-            field_values.append(arg[2:])
+            add_field(arg[:2], arg[2:].removeprefix("="))
             idx += 1
             continue
         if arg.startswith("-"):
@@ -339,20 +496,31 @@ def _validate_gh_api(policy: Policy, args: list[str]) -> None:
     if not endpoint:
         return
 
-    method = explicit_method or ("POST" if has_body_input else "GET")
-    clean_ep = endpoint.split("?", 1)[0].strip("/")
-    ep_lower = clean_ep.lower()
-    parts = ep_lower.split("/")
+    original_parts, fields = _normalize_api_endpoint(endpoint)
+    parts = [part.lower() for part in original_parts]
+    fields.extend((key, value) for key, _, value in (raw.partition("=") for raw in raw_fields))
+    if input_body is not None:
+        try:
+            decoded = json.loads(input_body)
+        except ValueError:
+            decoded = None
+        if isinstance(decoded, dict):
+            fields.extend((key, str(value)) for key, value in decoded.items())
 
-    if ep_lower == "graphql":
-        joined = " ".join(field_values).lower()
-        if "mergepullrequest" in joined or "deleterepository" in joined:
+    method = explicit_method or ("POST" if has_body_input else "GET")
+
+    if parts == ["graphql"]:
+        joined = " ".join(value for _, value in fields).lower()
+        inspectable = input_body is None or any(key == "query" for key, _ in fields)
+        if not inspectable or any(name in joined for name in _DENIED_GRAPHQL_MUTATIONS):
             raise PolicyViolationError(
                 rule="deny_gh_api_graphql",
-                message="GraphQL mergePullRequest and deleteRepository mutations are denied by policy",
-                remediation="Perform merges/deletions through governed workflows or manually.",
+                message=(
+                    "GraphQL merge, repository deletion, and branch-writing mutations "
+                    "are denied by policy"
+                ),
+                remediation="Use git_push or a pull request, or perform the operation manually.",
             )
-        return
 
     if (
         method == "PUT"
@@ -374,7 +542,7 @@ def _validate_gh_api(policy: Policy, args: list[str]) -> None:
             remediation="Delete repositories manually via GitHub UI or CLI.",
         )
 
-    if method in _MUTATING_HTTP_METHODS and _SECRETS_OR_VARS_API_RE.search(f"/{ep_lower}"):
+    if method in _MUTATING_HTTP_METHODS and _SECRETS_OR_VARS_API_RE.search(f"/{'/'.join(parts)}"):
         raise PolicyViolationError(
             rule="deny_gh_api_secrets_variables",
             message="Mutating GitHub secrets or variables via REST API is denied by policy",
@@ -389,8 +557,8 @@ def _validate_gh_api(policy: Policy, args: list[str]) -> None:
         and parts[4] in ("refs", "ref")
         and parts[5] == "heads"
     ):
-        target_branch = "/".join(clean_ep.split("/")[6:])
-        if target_branch in policy.protected_branches:
+        target_branch = "/".join(original_parts[6:])
+        if policy.protected_branches and not _is_writable_branch(policy, target_branch):
             raise PolicyViolationError(
                 rule="deny_gh_api_protected_ref",
                 message=(
@@ -400,14 +568,33 @@ def _validate_gh_api(policy: Policy, args: list[str]) -> None:
                 remediation="Update protected branches via governed PRs or manually.",
             )
 
+    branch_field = _api_branch_field(method, parts)
+    if branch_field and policy.protected_branches:
+        targets = [value for key, value in fields if key == branch_field]
+        if not targets or not all(_is_writable_branch(policy, value) for value in targets):
+            raise PolicyViolationError(
+                rule="deny_gh_api_protected_ref",
+                message=(
+                    f"REST API branch write needs an explicit, non-protected '{branch_field}' field"
+                ),
+                remediation="Name a feature branch in the request or open a PR.",
+            )
+
+    if file_flag:
+        raise _deny_local_file(file_flag)
+
 
 def validate_gh_args(
     policy: Policy,
     args: list[str],
     *,
     pr_base_resolver: Callable[[str | None, str | None], str] | None = None,
+    input_body: str | None = None,
 ) -> None:
-    """Validate a GitHub CLI argument vector against profile policy."""
+    """Validate a GitHub CLI argument vector against profile policy.
+
+    `input_body` is the JSON request body the caller will pass to `gh api --input`.
+    """
     if not args:
         raise PolicyViolationError(
             rule="empty_gh_args",
@@ -418,6 +605,8 @@ def validate_gh_args(
     positionals, repo_flag = _extract_gh_positionals_and_repo(args)
     if not positionals:
         return
+
+    _reject_hidden_command(args)
 
     cmd = positionals[0].lower()
     sub = positionals[1].lower() if len(positionals) > 1 else ""
@@ -436,12 +625,24 @@ def validate_gh_args(
             remediation="Delete repositories manually via GitHub UI or CLI.",
         )
 
+    if (
+        cmd in _GH_READ_ONLY_SUBCOMMANDS and sub and sub not in _GH_READ_ONLY_SUBCOMMANDS[cmd]
+    ) or (cmd == "repo" and sub in ("clone", "fork") and "--" in args):
+        raise PolicyViolationError(
+            rule="deny_gh_code_execution",
+            message=f"'gh {cmd} {sub}' could run arbitrary programs and is denied by policy",
+            remediation="Run it manually outside agent sessions.",
+        )
+
     if cmd in ("secret", "variable") and sub and sub != "list":
         raise PolicyViolationError(
             rule="deny_gh_secret_variable_mutation",
             message=f"'gh {cmd} {sub}' is denied by policy (only 'list' is permitted)",
             remediation="Mutate secrets and variables manually outside agent sessions.",
         )
+
+    if cmd != "api":
+        _reject_local_files(cmd, args)
 
     if cmd == "pr" and sub == "merge":
         if not policy.allow_merge_branches:
@@ -456,6 +657,9 @@ def validate_gh_args(
                 message="Cannot verify PR base branch before merge",
                 remediation="PR base branch verification is required to execute 'gh pr merge'.",
             )
+        positionals, repo_flag = _extract_gh_positionals_and_repo(
+            args, _GH_VALUE_FLAGS - _GH_PR_MERGE_BOOL_FLAGS
+        )
         pr_selector = positionals[2] if len(positionals) > 2 else None
         try:
             raw_base = pr_base_resolver(pr_selector, repo_flag)
@@ -479,7 +683,7 @@ def validate_gh_args(
         return
 
     if cmd == "api":
-        _validate_gh_api(policy, args)
+        _validate_gh_api(policy, args, input_body)
 
 
 def redact_secrets(text: str, extra_secrets: Iterable[str] = ()) -> str:
