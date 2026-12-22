@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import datetime
 import json
 import os
 import shutil
@@ -15,10 +13,6 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
-from cryptography.hazmat.primitives.serialization import load_pem_private_key
-
 from github_app.plugin import (
     SUPPORTED_PLUGIN_TARGETS,
     install_antigravity_plugin,
@@ -26,6 +20,7 @@ from github_app.plugin import (
     uninstall_antigravity_plugin,
 )
 from github_app.policy import load_effective_policy
+from github_app.tokens import GITHUB_API_VERSION, TokenError, mint_installation_token
 
 HELP_TEXT = """GitHub App auth for coding-agent projects
 
@@ -145,10 +140,6 @@ def get_profile(profile_name: str) -> dict[str, Any]:
     return profiles[profile_name]
 
 
-def _b64url(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
-
-
 def load_private_key_bytes(pk_val: str) -> bytes:
     expanded = Path(os.path.expanduser(pk_val))
     if expanded.exists() and expanded.is_file():
@@ -156,50 +147,6 @@ def load_private_key_bytes(pk_val: str) -> bytes:
     if "BEGIN" in pk_val and "PRIVATE KEY" in pk_val:
         return pk_val.replace("\\n", "\n").encode("utf-8")
     raise CLIError(f"github-app: private key file not found: {pk_val}")
-
-
-def generate_app_jwt(app_id: str, pk_bytes: bytes, now: int | None = None) -> str:
-    current_time = int(time.time()) if now is None else now
-    try:
-        private_key = load_pem_private_key(pk_bytes, password=None)
-    except Exception as exc:
-        raise CLIError(f"github-app: invalid PEM private key ({exc})") from exc
-
-    if not isinstance(private_key, rsa.RSAPrivateKey):
-        raise CLIError("github-app: private key must be an RSA private key")
-
-    header = {"alg": "RS256", "typ": "JWT"}
-    payload = {"iat": current_time - 60, "exp": current_time + 540, "iss": str(app_id)}
-    segments = [
-        _b64url(json.dumps(header, separators=(",", ":")).encode("utf-8")),
-        _b64url(json.dumps(payload, separators=(",", ":")).encode("utf-8")),
-    ]
-    signing_input = ".".join(segments).encode("ascii")
-    signature = private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
-    return f"{segments[0]}.{segments[1]}.{_b64url(signature)}"
-
-
-def request_installation_token(installation_id: str, jwt_token: str) -> dict[str, Any]:
-    url = f"https://api.github.com/app/installations/{installation_id}/access_tokens"
-    req = urllib.request.Request(
-        url,
-        data=b"",
-        headers={
-            "Authorization": f"Bearer {jwt_token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "github-app-cli",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace").strip()
-        raise CLIError(f"github-app: GitHub API error ({exc.code}): {detail}") from exc
-    except Exception as exc:
-        raise CLIError(f"github-app: failed to request installation token ({exc})") from exc
 
 
 def get_token_data(profile_name: str, force_refresh: bool = False) -> dict[str, Any]:
@@ -217,28 +164,15 @@ def get_token_data(profile_name: str, force_refresh: bool = False) -> dict[str, 
 
     pk_ref = profile.get("private_key_path") or profile.get("private_key", "")
     pk_bytes = load_private_key_bytes(pk_ref)
-    jwt_token = generate_app_jwt(profile["app_id"], pk_bytes, now=now)
-    resp_data = request_installation_token(profile["installation_id"], jwt_token)
-
-    token = resp_data["token"]
-    expires_at = resp_data.get("expires_at", "")
-    permissions = resp_data.get("permissions", {})
-    exp_epoch = now + 3500
-    if expires_at:
-        try:
-            dt = datetime.datetime.fromisoformat(expires_at)
-            exp_epoch = int(dt.timestamp())
-        except ValueError:
-            pass
-
-    cache_payload = {
-        "token": token,
-        "expires_at": expires_at,
-        "expires_at_epoch": exp_epoch,
-        "permissions": permissions,
-    }
-    _secure_write_json(cache_file, cache_payload)
-    return cache_payload
+    # Only unlimited tokens are cached here: the file is keyed by profile name alone.
+    try:
+        token_data = mint_installation_token(
+            profile["app_id"], profile["installation_id"], pk_bytes, now=now
+        )
+    except TokenError as exc:
+        raise CLIError(str(exc)) from exc
+    _secure_write_json(cache_file, token_data)
+    return token_data
 
 
 def resolve_executable_for_git() -> str:
@@ -287,7 +221,7 @@ def create_github_repository(token: str, repo_spec: str) -> str:
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
+            "X-GitHub-Api-Version": GITHUB_API_VERSION,
             "User-Agent": "github-app-cli",
             "Content-Type": "application/json",
         },

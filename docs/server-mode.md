@@ -362,7 +362,6 @@ Before the final PR, with `main` merged in:
 | :--- | :--- |
 | Whether a manifest may omit `hook_attributes`. Fallback: send it with `active: false` | PR 5 |
 | Limit on Apps per account; not stated in the pages read | PR 5 |
-| Moving `X-GitHub-Api-Version` from `2022-11-28` to `2026-03-10` | PR 2 |
 | Whether the official MCP Python SDK covers both protocol eras better than extending `handle_message` | PR 8 |
 | Where server `instructions` belong in the `2026-07-28` revision, which removes `initialize` | PR 8 |
 | Codex cloud: its legacy documentation describes a mode that blocks `POST`, which `git push` needs | After PR 11 |
