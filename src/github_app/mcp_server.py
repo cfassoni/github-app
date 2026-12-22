@@ -23,6 +23,7 @@ from github_app.policy import (
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-03-26", "2024-11-05")
 DEFAULT_PROTOCOL_VERSION = "2025-03-26"
 COMMAND_TIMEOUT_SECONDS = 120
+BODY_FLAGS: tuple[str, ...] = ("--body-file", "--notes-file", "--input", "-F")
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -185,6 +186,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 },
                 "body_flag": {
                     "type": "string",
+                    "enum": list(BODY_FLAGS),
                     "default": "--body-file",
                     "description": "Flag paired with the temporary body file.",
                 },
@@ -214,6 +216,18 @@ def _optional_str(args: dict[str, Any], key: str) -> str | None:
     if not isinstance(val, str) or not val.strip():
         raise ToolInputError(f"'{key}' must be a non-empty string when provided")
     return val
+
+
+def _reject_option(key: str, val: str) -> str:
+    """Reject values that git would parse as an option, such as --upload-pack=<command>."""
+    if val.strip().startswith("-"):
+        raise ToolInputError(f"'{key}' must not start with '-'")
+    return val
+
+
+def _optional_operand(args: dict[str, Any], key: str) -> str | None:
+    val = _optional_str(args, key)
+    return None if val is None else _reject_option(key, val)
 
 
 def _optional_bool(args: dict[str, Any], key: str, default: bool = False) -> bool:
@@ -352,7 +366,7 @@ def _tool_status(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool]:
 def _tool_init(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool]:
     cwd_path = _require_dir(_require_str(args, "cwd"))
     profile_name = _require_str(args, "profile")
-    repository = _optional_str(args, "repository")
+    repository = _optional_operand(args, "repository")
     create = _optional_bool(args, "create", False)
     target = cli.init_repository(
         profile_name,
@@ -377,7 +391,7 @@ def _tool_init(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool]:
 
 def _tool_git_clone(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool]:
     profile_name = _require_str(args, "profile")
-    repository = _require_str(args, "repository")
+    repository = _reject_option("repository", _require_str(args, "repository"))
     directory = _optional_str(args, "directory")
     raw_cwd = _optional_str(args, "cwd")
     cwd_path = _require_dir(raw_cwd) if raw_cwd else None
@@ -402,8 +416,8 @@ def _tool_git_fetch(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool
     profile_name = cli.resolve_profile_name(_optional_str(args, "profile"), cwd=cwd_path)
     cli.get_profile(profile_name)
 
-    remote = _optional_str(args, "remote")
-    refspec = _optional_str(args, "refspec")
+    remote = _optional_operand(args, "remote")
+    refspec = _optional_operand(args, "refspec")
     prune = _optional_bool(args, "prune", False)
     tags = _optional_bool(args, "tags", False)
 
@@ -429,8 +443,8 @@ def _tool_git_pull(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool]
     profile_name = cli.resolve_profile_name(_optional_str(args, "profile"), cwd=cwd_path)
     cli.get_profile(profile_name)
 
-    remote = _optional_str(args, "remote")
-    branch = _optional_str(args, "branch")
+    remote = _optional_operand(args, "remote")
+    branch = _optional_operand(args, "branch")
     rebase = _optional_bool(args, "rebase", False)
     ff_only = _optional_bool(args, "ff_only", False)
     if rebase and ff_only:
@@ -464,7 +478,7 @@ def _tool_git_push(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool]
             f"github-app: invalid policy for profile '{profile_name}' ({exc})"
         ) from exc
 
-    remote = _optional_str(args, "remote")
+    remote = _optional_operand(args, "remote")
     raw_refspecs = args.get("refspecs")
     refspecs: list[str] = []
     if raw_refspecs is not None:
@@ -472,7 +486,7 @@ def _tool_git_push(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool]
             isinstance(item, str) and item.strip() for item in raw_refspecs
         ):
             raise ToolInputError("'refspecs' must be a list of non-empty strings")
-        refspecs = [item.strip() for item in raw_refspecs]
+        refspecs = [_reject_option("refspecs", item.strip()) for item in raw_refspecs]
 
     set_upstream = _optional_bool(args, "set_upstream", False)
     force = _optional_bool(args, "force", False)
@@ -530,6 +544,8 @@ def _tool_gh_run(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool]:
     if body is not None and not isinstance(body, str):
         raise ToolInputError("'body' must be a string")
     body_flag = _optional_str(args, "body_flag") or "--body-file"
+    if body_flag not in BODY_FLAGS:
+        raise ToolInputError(f"'body_flag' must be one of: {', '.join(BODY_FLAGS)}")
 
     profile_name = cli.resolve_profile_name(_optional_str(args, "profile"), cwd=cwd_path)
     profile = cli.get_profile(profile_name)
@@ -573,7 +589,12 @@ def _tool_gh_run(args: dict[str, Any], secrets: list[str]) -> tuple[str, bool]:
             raise RuntimeError(detail or f"exit code {view_proc.returncode}")
         return view_proc.stdout.strip()
 
-    validate_gh_args(policy, cmd_args, pr_base_resolver=resolve_pr_base)
+    validate_gh_args(
+        policy,
+        cmd_args,
+        pr_base_resolver=resolve_pr_base,
+        input_body=body if body_flag == "--input" else None,
+    )
 
     temp_body_path: Path | None = None
     try:

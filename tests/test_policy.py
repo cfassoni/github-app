@@ -324,3 +324,142 @@ def test_redact_secrets() -> None:
     assert "BEGIN PRIVATE KEY" not in scrubbed
     assert "safe=visible-text" in scrubbed
     assert scrubbed.count("[REDACTED]") == 5
+
+
+@pytest.mark.parametrize(
+    ("args", "rule"),
+    [
+        # Absolute URLs, by-id routes, encoding, and dot segments reach the same endpoints
+        (["api", "-X", "PUT", "https://api.github.com/repos/o/r/pulls/1/merge"], "deny_gh_api_pr_merge"),
+        (["api", "-X", "PUT", "https://ghe.example/api/v3/repos/o/r/pulls/1/merge"], "deny_gh_api_pr_merge"),
+        (["api", "-X", "PUT", "repositories/42/pulls/1/merge"], "deny_gh_api_pr_merge"),
+        (["api", "-X", "PUT", "repos/o/r//pulls/1/%6derge"], "deny_gh_api_pr_merge"),
+        (["api", "-X", "PUT", "repos/o/r/x/.././pulls/1/merge"], "deny_gh_api_pr_merge"),
+        (["api", "-X", "DELETE", "https://api.github.com/repos/o/r"], "deny_gh_api_repo_delete"),
+        # Alternate method spellings
+        (["api", "-X=DELETE", "repos/o/r"], "deny_gh_api_repo_delete"),
+        (["api", "-iXDELETE", "repos/o/r"], "deny_gh_api_repo_delete"),
+        # Other endpoints that write to a branch
+        (["api", "repos/o/r/merges", "-f", "base=main", "-f", "head=x"], "deny_gh_api_protected_ref"),
+        (["api", "-X", "PUT", "repos/o/r/contents/f", "-f", "branch=main"], "deny_gh_api_protected_ref"),
+        (["api", "-X", "PUT", "repos/o/r/contents/f", "-f=branch=main"], "deny_gh_api_protected_ref"),
+        (["api", "-X", "PUT", "repos/o/r/contents/f", "-f", "message=m"], "deny_gh_api_protected_ref"),
+        (["api", "-X", "PUT", "repos/o/r/contents/f", "-F", "branch={branch}"], "deny_gh_api_protected_ref"),
+        (["api", "-X", "PUT", "repos/o/r/contents/f", "-F", "branch=@name"], "deny_gh_api_protected_ref"),
+        (["api", "-X", "DELETE", "repos/o/r/contents/f?branch=main"], "deny_gh_api_protected_ref"),
+        (["api", "repos/o/r/merge-upstream", "-f", "branch=main"], "deny_gh_api_protected_ref"),
+        (["api", "-X", "PATCH", "repos/o/r/git/refs/heads/{branch}"], "deny_gh_api_protected_ref"),
+        # GraphQL
+        (["api", "https://api.github.com/graphql", "-f", "query=mutation{mergePullRequest}"], "deny_gh_api_graphql"),
+        (["api", "https://ghe.example/api/graphql", "-f", "query=mutation{mergeBranch}"], "deny_gh_api_graphql"),
+        (["api", "graphql", "-f", "query=mutation{createCommitOnBranch}"], "deny_gh_api_graphql"),
+        (["api", "graphql", "-f", "query=mutation{updateRefs}"], "deny_gh_api_graphql"),
+        (["api", "graphql", "--input", "q.json"], "deny_gh_local_file"),
+        (["api", "graphql", "-F", "query=@q.graphql"], "deny_gh_local_file"),
+        # Local file reads
+        (["api", "repos/o/r/issues/1/comments", "-F", "body=@/proc/self/environ"], "deny_gh_local_file"),
+        (["api", "repos/o/r/issues/1/comments", "--field=body=@x"], "deny_gh_local_file"),
+        (["api", "repos/o/r/issues/1/comments", "-Fbody=@x"], "deny_gh_local_file"),
+        (["pr", "create", "--body-file", "/etc/passwd"], "deny_gh_local_file"),
+        (["pr", "create", "--body-file=/etc/passwd"], "deny_gh_local_file"),
+        (["pr", "create", "-F", "/etc/passwd"], "deny_gh_local_file"),
+        (["pr", "create", "-dF/etc/passwd"], "deny_gh_local_file"),
+        (["pr", "comment", "1", "--body", "--body", "--body-file", "x"], "deny_gh_local_file"),
+        (["release", "create", "v1", "--notes-file", "x"], "deny_gh_local_file"),
+        (["workflow", "run", "ci.yml", "-F", "k=@x"], "deny_gh_local_file"),
+        (["workflow", "run", "ci.yml", "--field=k=@x"], "deny_gh_local_file"),
+        # Host command execution
+        (["alias", "set", "--shell", "x", "id"], "deny_gh_code_execution"),
+        (["alias", "import", "x.yml"], "deny_gh_code_execution"),
+        (["extension", "install", "o/gh-x"], "deny_gh_code_execution"),
+        (["ext", "exec", "x"], "deny_gh_code_execution"),
+        (["config", "set", "pager", "id"], "deny_gh_code_execution"),
+        (["repo", "clone", "o/r", "--", "-c", "core.fsmonitor=id"], "deny_gh_code_execution"),
+        # Flags that hide the real command or subcommand
+        (["-X", "PUT", "api", "repos/o/r/pulls/1/merge"], "ambiguous_gh_args"),
+        (["--foo", "x", "auth", "token"], "ambiguous_gh_args"),
+        (["pr", "--author-email", "x", "merge", "5"], "ambiguous_gh_args"),
+    ],
+)
+def test_validate_gh_args_blocks_bypasses(args: list[str], rule: str) -> None:
+    with pytest.raises(PolicyViolationError) as exc_info:
+        validate_gh_args(Policy(), args)
+    assert exc_info.value.rule == rule
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["api", "https://api.github.com/repos/o/r/pulls/1"],
+        ["api", "-i", "repos/o/r"],
+        ["api", "repos/o/r/merges", "-f", "base=feat/a", "-f", "head=x"],
+        ["api", "-X", "PUT", "repos/o/r/contents/f", "-f", "branch=feat/a"],
+        ["api", "repos/o/r/contents/f"],
+        ["api", "repos/o/r/issues/1/comments", "-f", "body=@octocat thanks"],
+        ["pr", "create", "-b", "-Fix", "-t", "--input"],
+        ["pr", "create", "-tFix", "-d"],
+        ["pr", "review", "1", "-a"],
+        ["workflow", "run", "ci.yml", "-F", "k=v"],
+        ["alias", "list"],
+        ["extension", "list"],
+        ["config", "get", "editor"],
+        ["repo", "clone", "o/r"],
+        ["--repo=o/r", "pr", "list"],
+        ["pr", "-R", "o/r", "list"],
+        ["pr", "--help"],
+    ],
+)
+def test_validate_gh_args_keeps_legitimate_commands(args: list[str]) -> None:
+    validate_gh_args(Policy(), args)
+
+
+def test_validate_gh_api_inspects_input_body() -> None:
+    contents = ["api", "-X", "PUT", "repos/o/r/contents/f"]
+    validate_gh_args(Policy(), contents, input_body='{"branch": "feat/a"}')
+    validate_gh_args(Policy(), ["api", "graphql"], input_body='{"query": "{ viewer { login } }"}')
+    validate_gh_args(Policy(protected_branches=()), contents)
+
+    for args, body, rule in (
+        (contents, '{"branch": "main"}', "deny_gh_api_protected_ref"),
+        (contents, "not json", "deny_gh_api_protected_ref"),
+        (["api", "graphql"], '{"query": "mutation{merge\\u0050ullRequest}"}', "deny_gh_api_graphql"),
+        (["api", "graphql"], "[]", "deny_gh_api_graphql"),
+    ):
+        with pytest.raises(PolicyViolationError) as exc_info:
+            validate_gh_args(Policy(), args, input_body=body)
+        assert exc_info.value.rule == rule
+
+
+@pytest.mark.parametrize("flags", [["-s"], ["-m"], ["-r"], ["--author-email", "a@b.c"]])
+def test_pr_merge_verifies_the_pr_that_gh_merges(flags: list[str]) -> None:
+    seen: list[str | None] = []
+
+    def resolver(selector: str | None, repo: str | None) -> str:
+        seen.append(selector)
+        return "preview"
+
+    policy = Policy(allow_merge_branches=("preview",))
+    validate_gh_args(policy, ["pr", "merge", *flags, "5"], pr_base_resolver=resolver)
+    assert seen == ["5"]
+
+
+@pytest.mark.parametrize(
+    ("refspec", "rule"),
+    [
+        ("feat/x:heads/main", "protected_branch"),
+        ("@", "protected_branch"),
+        ("refs/heads/*:refs/heads/*", "unresolved_push_target"),
+        (":", "unresolved_push_target"),
+    ],
+)
+def test_validate_git_push_blocks_indirect_targets(refspec: str, rule: str) -> None:
+    policy = Policy(allow_force_push=True, allow_delete_remote_branch=True)
+    with pytest.raises(PolicyViolationError) as exc_info:
+        validate_git_push(policy, current_branch="main", refspecs=[refspec])
+    assert exc_info.value.rule == rule
+
+
+def test_redact_stateless_installation_token() -> None:
+    token = "ghs_12345_eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiIx-_Mj.abc-DEF_123456"
+    assert redact_secrets(f"token={token} safe") == "token=[REDACTED] safe"
+    assert redact_secrets("see ghs_1234567890abcdef. Next") == "see [REDACTED]. Next"

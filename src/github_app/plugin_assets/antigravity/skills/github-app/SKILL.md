@@ -41,15 +41,44 @@ When creating or editing PRs, issues, or comments with multiline markdown, backt
 }
 ```
 
-`gh_run` writes `body` to a temporary UTF-8 file, appends `["--body-file", "<temp-path>"]` (or custom `body_flag`), and removes the temp file after execution.
+`gh_run` writes `body` to a temporary UTF-8 file, appends `["--body-file", "<temp-path>"]`, and removes the file after execution. Set `body_flag` when the command needs another flag:
 
-### 3. Policy Guardrails & Remediation
-Profile policies default to restrictive guardrails:
-- Direct pushes to `main` / `master`, `--force`, `--force-with-lease`, and remote branch deletions are blocked by default.
-- `gh auth *`, `gh repo delete`, `gh secret` / `gh variable` mutations, and `gh pr merge` (unless live `baseRefName` is in `allow_merge_branches`) are blocked by default.
-- Surgical `gh api` equivalents of blocked operations are also denied.
+| Command | `body_flag` |
+| :--- | :--- |
+| `gh pr`, `gh issue` | `--body-file` (default) |
+| `gh release create`, `gh release edit` | `--notes-file` |
+| `gh api` with a JSON request body, including GraphQL | `--input` |
 
-Policies are human-only and cannot be changed via MCP. When blocked, inform the user of the denied rule; a human can inspect or adjust overrides via:
+Flags in `args` that read local files (`--body-file`, `--notes-file`, `--input`, `-F key=@file`) are denied. Read the file yourself and send its content in `body`.
+
+### 3. Argument Rules
+- Put the `gh` command and subcommand first, then flags: `["pr", "merge", "5", "--squash"]`. Only `--repo` may come earlier.
+- Remotes, refspecs, branches, and repositories must not start with `-`. Use tool parameters such as `prune` or `set_upstream` instead of raw Git options.
+- Push to explicit branches. Wildcard refspecs and `:` are denied.
+- `gh api` calls to `contents`, `merges`, or `merge-upstream` must name a non-protected branch (`branch`, or `base` for `merges`). Prefer a local commit and `git_push`.
+
+### 4. Policy Guardrails & Remediation
+A denial names its rule. Correct the call and retry only for these rules:
+
+| Rule | Correction |
+| :--- | :--- |
+| `ambiguous_gh_args` | Move flags after the command and subcommand. |
+| `deny_gh_local_file` | Send the content in `body`. |
+| `unresolved_push_target` | Name the destination feature branch. |
+| `protected_branch`, `deny_gh_api_protected_ref` | Use a feature branch and open a PR. |
+
+For every other rule, stop and report the rule to the user. Never look for another route to the same result, such as a different endpoint, GraphQL, or `github-app run gh` in the shell, which does not apply these policies.
+
+Blocked by default:
+- Direct pushes to `main` / `master`, `--force`, `--force-with-lease`, and remote branch deletions.
+- `gh pr merge`, unless the live `baseRefName` is in `allow_merge_branches`.
+
+Always blocked:
+- `gh auth *`, `gh repo delete`, and `gh secret` / `gh variable` mutations.
+- `gh alias`, `gh extension`, and `gh config` changes, and Git flags after `--` in `gh repo clone` or `gh repo fork`.
+- `gh api` equivalents of blocked operations, and GraphQL mutations that merge, delete repositories, or write to existing branches. This includes `createCommitOnBranch` on feature branches; use `git_push`.
+
+Policies are human-only and cannot be changed via MCP. A human can inspect or adjust overrides via:
 ```bash
 github-app profile policy show --name <profile>
 github-app profile policy set --name <profile> --allow-merge-branches preview
