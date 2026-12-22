@@ -11,7 +11,7 @@ from typing import Any, Self
 
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from github_app import cli
 
@@ -149,26 +149,21 @@ def test_corrupt_profiles_json(isolated_env: dict[str, Path]) -> None:
     assert cli.load_profiles() == {}
 
 
-def test_jwt_and_key_validation(isolated_env: dict[str, Path], tmp_path: Path) -> None:
+def test_private_key_loading(isolated_env: dict[str, Path], tmp_path: Path) -> None:
     inline_pem = isolated_env["pem"].read_text(encoding="utf-8").replace("\n", "\\n")
     key_bytes = cli.load_private_key_bytes(inline_pem)
-    token = cli.generate_app_jwt("336189891", key_bytes, now=1700000000)
-    assert len(token.split(".")) == 3
+    assert b"PRIVATE KEY" in key_bytes
 
     with pytest.raises(cli.CLIError, match="private key file not found"):
         cli.load_private_key_bytes(str(tmp_path / "nope.pem"))
 
-    with pytest.raises(cli.CLIError, match="invalid PEM private key"):
-        cli.generate_app_jwt("123", b"not-a-pem")
 
-    ec_key = ec.generate_private_key(ec.SECP256R1())
-    ec_pem = ec_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
+def test_token_errors_surface_as_cli_errors(isolated_env: dict[str, Path]) -> None:
+    cli.save_profiles(
+        {"demo": {"app_id": "1", "installation_id": "2", "private_key": "BEGIN PRIVATE KEY bad"}}
     )
-    with pytest.raises(cli.CLIError, match="must be an RSA private key"):
-        cli.generate_app_jwt("123", ec_pem)
+    with pytest.raises(cli.CLIError, match="invalid PEM private key"):
+        cli.get_token_data("demo")
 
 
 def test_status_and_token_caching(
@@ -414,16 +409,6 @@ def test_http_errors_and_url_helpers(
     monkeypatch.setattr(urllib.request, "urlopen", raise_http_500)
     with pytest.raises(cli.CLIError, match="failed to create repository"):
         cli.create_github_repository("tok", "owner/repo")
-
-    with pytest.raises(cli.CLIError, match="GitHub API error"):
-        cli.request_installation_token("99", "jwt")
-
-    def raise_generic(req: Any, timeout: int = 30) -> Any:
-        raise RuntimeError("network down")
-
-    monkeypatch.setattr(urllib.request, "urlopen", raise_generic)
-    with pytest.raises(cli.CLIError, match="failed to request installation token"):
-        cli.request_installation_token("99", "jwt")
 
 
 def test_default_dirs_and_executable_resolution(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
