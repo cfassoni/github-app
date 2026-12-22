@@ -43,6 +43,6 @@ plugins/github-app/
 
 ## Maintenance
 
-- Bump `version` in both `plugin.json` files with the package version. Claude Code keeps installed copies pinned until it changes.
-- `.mcp.json`, `SKILL.md`, and `logo.svg` must stay identical to the Antigravity bundle in `src/github_app/plugin_assets/antigravity/`. `tests/test_marketplace.py` enforces both rules.
+- Never bump `version` by hand; [release-please](releasing.md) updates both `plugin.json` files. Claude Code keeps installed copies pinned until it changes.
+- `.mcp.json`, `SKILL.md`, and `logo.svg` must stay identical to the Antigravity bundle in `src/github_app/plugin_assets/antigravity/`. `tests/test_marketplace.py` enforces both the version match and the identical copies.
 - Validate the Claude Code manifests with `claude plugin validate --strict .` and `claude plugin validate --strict plugins/github-app`.
