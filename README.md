@@ -11,6 +11,7 @@ Harness-independent CLI for authenticating Git and GitHub CLI (`gh`) operations 
 - **Profile-Scoped Security Policy & Secret Redaction**: Restrictive default guardrails (blocking force-pushes, remote branch deletions, direct pushes to `main`/`master`, `gh auth *`, `gh repo delete`, `gh pr merge`, `gh secret`/`gh variable` mutations, and direct `gh api` equivalents) with human-only CLI overrides and mandatory redaction of GitHub tokens, JWTs, and PEM blocks.
 - **Built-in Stdio MCP Server**: `github-app mcp` exposes 8 policy-enforced tools (`github_app_profiles`, `github_app_status`, `github_app_init`, `git_clone`, `git_fetch`, `git_pull`, `git_push`, `gh_run`) over JSON-RPC 2.0 `stdio` for sandboxed coding agents.
 - **Antigravity Global Plugin**: `github-app plugin install antigravity` installs the bundled MCP config, routing rules, and skill into `~/.gemini/config/plugins/github-app/`.
+- **Claude Code and Codex Marketplace Plugin**: This repository is a plugin marketplace that installs the MCP config and skill in either agent.
 
 ## Installation
 
@@ -153,3 +154,19 @@ github-app plugin status antigravity
 ```
 
 See [docs/antigravity-plugin.md](docs/antigravity-plugin.md) for the installed bundle layout and options (`--target`, `--command`).
+
+### 9. Install the Claude Code or Codex Plugin
+
+With the `github-app` CLI on `PATH`:
+
+```bash
+# Claude Code
+claude plugin marketplace add cfassoni/github-app
+claude plugin install github-app@github-app
+
+# Codex
+codex plugin marketplace add cfassoni/github-app
+codex plugin add github-app@github-app
+```
+
+See [docs/marketplace-plugin.md](docs/marketplace-plugin.md) for prerequisites, layout, and maintenance.
