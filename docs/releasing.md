@@ -8,9 +8,11 @@ Releases are automated by [release-please](https://github.com/googleapis/release
 
 | Commit | Bump while `0.x` | Bump from `1.0.0` |
 | :--- | :--- | :--- |
-| `fix:` | patch | patch |
+| `fix:`, `perf:`, `deps:`, `revert:` | patch | patch |
 | `feat:` | minor | minor |
 | `feat!:` or `BREAKING CHANGE:` | minor | major |
+
+Other types, including `docs:` and `chore:`, do not open a release PR and are left out of `CHANGELOG.md`. The visible types are set in `changelog-sections` in `release-please-config.json`, because the default for Python projects also releases `docs:`.
 
 The release PR updates `pyproject.toml`, `src/github_app/__init__.py`, `uv.lock`, and every `plugin.json`. Add new versioned files to `extra-files` in `release-please-config.json`.
 
