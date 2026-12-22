@@ -316,6 +316,26 @@ The Bots screen gains its "Shared with you" list in PR 6. The Git and MCP steps 
 
 One issue, branch, and PR per row, each with 100% statement coverage and clean `ruff check`.
 
+### Branches
+
+People install directly from `main`, so unfinished server work must not reach it:
+
+- `feat/server-mode` is the integration branch. Rows 2 to 12 branch from it, and their PRs target it, never `main`.
+- **`feat/server-mode` goes to `main` only once, in one final PR, after every test below passes and the project owner approves.**
+- Merge `main` into `feat/server-mode` before starting each row. Do not rebase or force-push it.
+- Fixes to the released version still go to `main` in their own PRs.
+- The final PR only integrates reviewed work, so it is the one exception to the single-issue rule in `AGENTS.md`. Use a merge commit, so release-please sees each change.
+
+Before the final PR, with `main` merged in:
+
+- Every row is done, and the full test suite and `ruff check` pass on `feat/server-mode`.
+- A clean VPS runs the service from the docs, including backup and restore.
+- A real cloud agent clones, commits, pushes, opens a PR, and comments as the bot.
+- A security review of the whole difference from `main` has no open findings.
+- The local CLI, credential helper, and stdio MCP server still work after an upgrade from the released version.
+
+### Rows
+
 | # | PR | Depends on | Done when |
 | :--- | :--- | :--- | :--- |
 | 0 | Feasibility test (no PR) | — | Section 7 is answered and this document updated |
@@ -332,7 +352,7 @@ One issue, branch, and PR per row, each with 100% statement coverage and clean `
 | 11 | `docs: add cloud agent setup and two-mode skill` | 10 | A new Claude cloud session, given only the skill and the `AGENTS.md` block, commits, pushes, opens a PR, and comments as the bot; two agents with different bots in one repository each keep their own identity; the local flow still works |
 | 12 | `feat: add OAuth for MCP` | 8 | The service works as a claude.ai connector |
 
-**First usable release:** PRs 1–11. An external security review should precede use with important repositories.
+**First usable build:** rows 1–11, for testing from `feat/server-mode`. Row 12 is also required before the final PR. An external security review should precede use with important repositories.
 
 **Out of scope:** hosted workspaces, webhooks, Git LFS, tag pushes, GitHub Enterprise Server, high availability, public sign-up, and SEP-2640 skills.
 
