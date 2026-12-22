@@ -1,6 +1,6 @@
 {
   "name": "github-app",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Policy-enforced GitHub App MCP server for authenticated remote Git operations and GitHub CLI commands.",
   "author": {
     "name": "Celso Fassoni",
@@ -9,7 +9,12 @@
   "homepage": "https://github.com/cfassoni/github-app",
   "repository": "https://github.com/cfassoni/github-app",
   "license": "MIT",
-  "keywords": ["github", "github-app", "git", "mcp"],
+  "keywords": [
+    "github",
+    "github-app",
+    "git",
+    "mcp"
+  ],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
@@ -18,7 +23,10 @@
     "longDescription": "Runs authenticated Git and GitHub CLI operations through a local MCP server that mints short-lived GitHub App installation tokens and enforces per-profile policy guardrails.",
     "developerName": "Celso Fassoni",
     "category": "Developer Tools",
-    "capabilities": ["Read", "Write"],
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
     "websiteURL": "https://github.com/cfassoni/github-app",
     "defaultPrompt": [
       "Check the github-app profile and token permissions for this repository",

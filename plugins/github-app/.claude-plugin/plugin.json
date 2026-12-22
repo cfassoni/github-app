@@ -1,7 +1,7 @@
 {
   "name": "github-app",
   "displayName": "GitHub App Auth",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Policy-enforced GitHub App MCP server for authenticated remote Git operations and GitHub CLI commands.",
   "author": {
     "name": "Celso Fassoni",
@@ -10,5 +10,10 @@
   "homepage": "https://github.com/cfassoni/github-app",
   "repository": "https://github.com/cfassoni/github-app",
   "license": "MIT",
-  "keywords": ["github", "github-app", "git", "mcp"]
+  "keywords": [
+    "github",
+    "github-app",
+    "git",
+    "mcp"
+  ]
 }
