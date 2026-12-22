@@ -278,9 +278,29 @@ New Apps are private, have webhooks disabled, and request `contents`, `pull_requ
 
 Agents can start a registration but cannot approve permissions, change policies, or share bots.
 
+### Web interface
+
+The project owner approved a [design for these screens](https://claude.ai/artifact/7evbTCsAFvJzxRYDcUsHrA). It is the reference for layout, wording, and visual style, and is private for now. Do not add its files or images to this repository.
+
+**Before building a screen, ask the project owner for access to the design or an export of it.** Do not invent a layout. If the design and this document disagree, stop and ask.
+
+| Screen | Must provide | PR |
+| :--- | :--- | :--- |
+| Sign in | GitHub sign-in only; says that new users need an invitation | 4 |
+| Accept invitation | Invited account, who runs the server, bots already shared, link to set up one's own server | 4 |
+| Users | Admin only: invite by GitHub username, copy the invitation link, see role, own bots, and status, disable a user | 4 |
+| Bots | "Your bots" and "Shared with you" in separate lists, each with its status | 5 |
+| New bot | Name, owner (personal or organization), and permissions, then continue to GitHub | 5 |
+| Install bot | Key status, owner's agreement, then repository selection on GitHub and a check of the installation | 5 |
+| Bot settings | Commit identity, repositories, protected branches, merge branches, branch deletion, delete bot | 5 |
+| Share a bot | Person, role, and repositories; current access and "Stop sharing" | 6 |
+| Accept a shared bot | Access granted, agreement, "Not now" | 6 |
+| Connect an agent | Token creation, shown once, then the environment, tools, Git identity, and `AGENTS.md` steps | 6 |
+
+The Bots screen gains its "Shared with you" list in PR 6. The Git and MCP steps of "Connect an agent" work only after PRs 7 and 8.
+
 ### Web security
 
-- Screen mockups: [github-app server: web screens](https://claude.ai/artifact/7evbTCsAFvJzxRYDcUsHrA) (private to the project owner).
 - Server-rendered pages. The public landing page shows only the product name and sign-in.
 - `__Host-` session cookie: `Secure`, `HttpOnly`, `SameSite=Lax`; rotated at sign-in.
 - CSRF tokens, strict CSP whose `form-action` allows only the server and `https://github.com`, HSTS, no framing, and `no-store` on private pages.
@@ -302,9 +322,9 @@ One issue, branch, and PR per row, each with 100% statement coverage and clean `
 | 1 | [`fix: harden git arguments and gh policy`](https://github.com/cfassoni/github-app/pull/13) | — | Merged and released |
 | 2 | `refactor: separate token provider from profile storage` | — | Local behavior is unchanged; tokens can be limited by repository and permission |
 | 3 | `feat: add encrypted store and data model` | 2 | Tampered, swapped, and wrong-key ciphertexts fail; rotation works |
-| 4 | `feat: add serve command with GitHub sign-in and invitations` | 3 | Uninvited users and other accounts are refused; CSRF, `state`, and cookie tests pass |
-| 5 | `feat: register bots through the manifest flow` | 4 | A real test App is registered, installed, and mints a token; without the agreement it mints none |
-| 6 | `feat: add bot sharing and client tokens` | 5 | Cross-user and cross-repository access returns 404; ending a share stops its tokens immediately; no token is created before the person accepts the agreement |
+| 4 | `feat: add serve command with GitHub sign-in and invitations` | 3 | Uninvited users and other accounts are refused; CSRF, `state`, and cookie tests pass; its screens match the approved design (section 9) |
+| 5 | `feat: register bots through the manifest flow` | 4 | A real test App is registered, installed, and mints a token; without the agreement it mints none; its screens match the approved design |
+| 6 | `feat: add bot sharing and client tokens` | 5 | Cross-user and cross-repository access returns 404; ending a share stops its tokens immediately; no token is created before the person accepts the agreement; its screens match the approved design |
 | 7 | `feat: add git gateway` | 0, 6 | Real `git` clones, fetches, and pushes; denied refs never reach GitHub |
 | 8 | `feat: add remote MCP endpoint` | 0, 6 | Old and new protocol clients connect; status, commit, and registration tools work; the status result alone is enough to set up a checkout |
 | 9 | `feat: add isolated gh runner` | 1, 8 | A bot opens a PR and comments; file-read and command-execution attacks fail |
