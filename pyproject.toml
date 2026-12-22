@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "github-app"
-version = "0.3.1"
+version = "0.3.2"
 description = "GitHub App auth for coding-agent projects"
 readme = "README.md"
 requires-python = ">=3.11"
