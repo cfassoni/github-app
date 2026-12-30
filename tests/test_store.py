@@ -112,7 +112,7 @@ def test_stale_key_cannot_write_after_rotation(store, db_path):
         other.rotate_key(NEW_KEY)
     with pytest.raises(StoreError, match="does not match"):
         _add_bot(store)
-    assert store.db.execute("SELECT COUNT(*) FROM bots").fetchone() == (0,)
+    assert store.db.execute("SELECT COUNT(*) FROM bots").fetchone()[0] == 0
 
 
 def test_unknown_bot_and_owner_are_rejected(store):
