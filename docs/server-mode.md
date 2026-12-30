@@ -297,7 +297,29 @@ The project owner approved a [design for these screens](https://claude.ai/artifa
 | Accept a shared bot | Access granted, agreement, "Not now" | 6 |
 | Connect an agent | Token creation, shown once, then the environment, tools, Git identity, and `AGENTS.md` steps | 6 |
 
+Where the design has no screen or control, these apply (owner decisions, 2026-12-30):
+
+- The Users table has an added "Actions" column with a "Disable" button.
+- Refused, expired, and disabled messages reuse the sign-in layout.
+- Pages use system fonts and make no third-party requests.
+
 The Bots screen gains its "Shared with you" list in PR 6. The Git and MCP steps of "Connect an agent" work only after PRs 7 and 8.
+
+### Configuration
+
+`github-app serve` needs the `server` extra and reads these variables. Register the sign-in App with the callback URL `<URL>/auth/callback`.
+
+| Variable (`GITHUB_APP_SERVER_` prefix) | Value |
+| :--- | :--- |
+| `URL` | Public origin, such as `https://bots.example.com` |
+| `ADMIN` | GitHub username of the first administrator, read only while there is none |
+| `OPERATOR` | GitHub username shown as running the server; defaults to `ADMIN` |
+| `CLIENT_ID` | Client ID of the sign-in App |
+| `CLIENT_SECRET_FILE` | File with its client secret |
+| `MASTER_KEY_FILE` | File with the master key |
+| `DATABASE` | SQLite database path |
+
+Behind a proxy, set uvicorn's `FORWARDED_ALLOW_IPS` to its address so rate limits apply per client.
 
 ### Web security
 

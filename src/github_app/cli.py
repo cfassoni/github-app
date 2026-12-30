@@ -34,6 +34,8 @@ Commands:
   github-app run [--profile NAME] COMMAND [ARGS...]
   github-app status [--profile NAME]
   github-app mcp
+  github-app serve [--host HOST] [--port PORT]
+  github-app serve rotate-key --new-key-file PATH
   github-app plugin install|uninstall|status antigravity [--target DIR] [--command PATH]
 
 Profiles contain App/installation IDs, a private-key file path, and the local Git
@@ -749,6 +751,39 @@ def cmd_mcp(args: list[str]) -> int:
     return serve_stdio()
 
 
+def cmd_serve(args: list[str]) -> int:
+    from github_app import server
+    from github_app.store import Store, StoreError, load_master_key
+
+    rotate = args[:1] == ["rotate-key"]
+    options = args[1:] if rotate else args
+    values = {"--new-key-file": ""} if rotate else {"--host": "127.0.0.1", "--port": "8000"}
+    while options:
+        if options[0] not in values or len(options) < 2:
+            raise CLIError(f"github-app: unknown or incomplete option '{options[0]}' for 'serve'")
+        values[options[0]] = options[1]
+        options = options[2:]
+    if rotate and not values["--new-key-file"]:
+        raise CLIError("github-app: 'serve rotate-key' requires --new-key-file PATH")
+    if not rotate and not values["--port"].isdecimal():
+        raise CLIError("github-app: --port must be a number")
+
+    try:
+        config = server.load_config()
+        if rotate:
+            store = Store(config.database, load_master_key(config.master_key_file))
+            try:
+                store.rotate_key(load_master_key(values["--new-key-file"]))
+            finally:
+                store.close()
+            print("Re-encrypted. Point GITHUB_APP_SERVER_MASTER_KEY_FILE at the new key.")
+        else:
+            server.run(config, values["--host"], int(values["--port"]))
+    except (server.ServerError, StoreError) as exc:
+        raise CLIError(str(exc)) from exc
+    return 0
+
+
 def cmd_plugin(args: list[str]) -> int:
     if not args or args[0] not in ("install", "uninstall", "status"):
         raise CLIError(
@@ -823,6 +858,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_status(rest)
         if cmd == "mcp":
             return cmd_mcp(rest)
+        if cmd == "serve":
+            return cmd_serve(rest)
         if cmd == "plugin":
             return cmd_plugin(rest)
         raise CLIError(f"github-app: unknown command '{cmd}' (run github-app --help)")

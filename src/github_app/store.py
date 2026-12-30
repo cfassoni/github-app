@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import os
+import secrets
 import sqlite3
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,6 +24,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 _KEY_BYTES = 32
 _NONCE_BYTES = 12
+SESSION_SECONDS = 12 * 3600
+INVITATION_SECONDS = 7 * 24 * 3600
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -44,6 +49,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS invitations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     github_id INTEGER NOT NULL,
+    login TEXT NOT NULL,
+    is_admin INTEGER NOT NULL,
     inviter_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
     code_hash TEXT NOT NULL UNIQUE,
     expires_at INTEGER NOT NULL
@@ -122,6 +129,10 @@ def _check_key_length(key: bytes) -> None:
         raise StoreError(f"github-app: master key must be {_KEY_BYTES} bytes")
 
 
+def _digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
 def _associated_data(table: str, row_id: int, version: int) -> bytes:
     return f"{table}:{row_id}:{version}".encode("ascii")
 
@@ -146,6 +157,7 @@ class Store:
         _check_key_length(master_key)
         self._key = master_key
         self.db = sqlite3.connect(path, isolation_level=None)
+        self.db.row_factory = sqlite3.Row
         try:
             self.db.execute("PRAGMA foreign_keys = ON")
             self.db.executescript(_SCHEMA)
@@ -230,3 +242,98 @@ class Store:
                 (version, _seal(new_key, b"", "meta", 1, version)),
             )
         self._key = new_key
+
+    def has_admin(self) -> bool:
+        return self.db.execute("SELECT 1 FROM users WHERE is_admin").fetchone() is not None
+
+    def add_user(self, github_id: int, login: str, *, is_admin: bool = False) -> int:
+        """Add a user, or re-enable and update the one with this GitHub ID."""
+        return self.db.execute(
+            "INSERT INTO users (github_id, login, is_admin, created_at) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT (github_id) DO UPDATE"
+            " SET login = excluded.login, is_admin = excluded.is_admin, disabled = 0"
+            " RETURNING id",
+            (github_id, login, is_admin, int(time.time())),
+        ).fetchone()[0]
+
+    def user_by_github_id(self, github_id: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM users WHERE github_id = ?", (github_id,)).fetchone()
+
+    def disable_user(self, user_id: int) -> None:
+        with self.transaction():
+            self.db.execute("UPDATE users SET disabled = 1 WHERE id = ?", (user_id,))
+            self.db.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+    def create_session(self, user_id: int) -> str:
+        """Return a new session token. Only its hash is stored."""
+        token = secrets.token_urlsafe(32)
+        now = int(time.time())
+        self.db.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+        self.db.execute(
+            "INSERT INTO sessions VALUES (?, ?, ?)",
+            (_digest(token), user_id, now + SESSION_SECONDS),
+        )
+        return token
+
+    def session_user(self, token: str) -> sqlite3.Row | None:
+        """Return the enabled user of a live session."""
+        return self.db.execute(
+            "SELECT users.* FROM sessions JOIN users ON users.id = sessions.user_id"
+            " WHERE id_hash = ? AND expires_at > ? AND NOT disabled",
+            (_digest(token), int(time.time())),
+        ).fetchone()
+
+    def delete_session(self, token: str) -> None:
+        self.db.execute("DELETE FROM sessions WHERE id_hash = ?", (_digest(token),))
+
+    def create_invitation(
+        self, *, github_id: int, login: str, is_admin: bool, inviter_id: int
+    ) -> str:
+        """Replace any invitation for this account and return the new link code."""
+        code = secrets.token_urlsafe(32)
+        with self.transaction():
+            self.db.execute("DELETE FROM invitations WHERE github_id = ?", (github_id,))
+            self.db.execute(
+                "INSERT INTO invitations"
+                " (github_id, login, is_admin, inviter_id, code_hash, expires_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    github_id,
+                    login,
+                    is_admin,
+                    inviter_id,
+                    _digest(code),
+                    int(time.time()) + INVITATION_SECONDS,
+                ),
+            )
+        return code
+
+    def invitation(self, code: str) -> sqlite3.Row | None:
+        return self.db.execute(
+            "SELECT * FROM invitations WHERE code_hash = ? AND expires_at > ?",
+            (_digest(code), int(time.time())),
+        ).fetchone()
+
+    def accept_invitation(self, code: str, github_id: int, login: str) -> int | None:
+        """Turn a live invitation into a user, only for the invited account. Single use."""
+        with self.transaction():
+            invitation = self.invitation(code)
+            if invitation is None or invitation["github_id"] != github_id:
+                return None
+            self.db.execute("DELETE FROM invitations WHERE id = ?", (invitation["id"],))
+            return self.add_user(github_id, login, is_admin=bool(invitation["is_admin"]))
+
+    def list_users(self) -> list[sqlite3.Row]:
+        """Users, then accounts with a live invitation and no active user."""
+        return self.db.execute(
+            "SELECT users.id, login, is_admin, COUNT(bots.id) AS bots,"
+            " CASE WHEN disabled THEN 'Disabled' ELSE 'Active' END AS status"
+            " FROM users LEFT JOIN bots ON bots.owner_id = users.id"
+            " WHERE github_id NOT IN"
+            " (SELECT github_id FROM invitations WHERE expires_at > :now)"
+            " GROUP BY users.id"
+            " UNION ALL"
+            " SELECT NULL, login, is_admin, 0, 'Invited' FROM invitations WHERE expires_at > :now"
+            " ORDER BY login COLLATE NOCASE",
+            {"now": int(time.time())},
+        ).fetchall()
