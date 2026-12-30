@@ -2,8 +2,7 @@
 
 ## Core Protocol
 
-- **Artifact Language:** ALL repo and task artifacts (code, docs, tests, commits, PRs, plans, scratch) MUST be **en-US** without exception.
-- **Chat Language:** Conversational turns follow the active user session language (e.g. pt-BR). Never author or translate repo artifacts into chat language.
+- **Language:** Everything written (code, docs, comments, tests, commits, issues, PRs, plans, and all other repo/task artifacts) must be in English (`en-US`), regardless of the language used in chat with the user.
 - **Decision Benchmark:** Reject speculative features, wrappers, and config. Minimum code to solve the problem.
 - **Protocol Fidelity:** Inviolable fidelity to authentic upstream API contracts (GitHub REST API, RFC 7519 JWT, Git credential helper protocol).
 - **Security Invariant:** Never log, print, commit, or persist private keys, JWTs, or access tokens in repository files or memory.
