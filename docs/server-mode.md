@@ -246,7 +246,7 @@ Never mix the two modes in one checkout.
 ### Credentials
 
 - Private keys: AES-256-GCM with a random nonce and associated data binding table, row, and key version.
-- The master key is a mounted secret file. The server refuses to start without it. `github-app serve rotate-key` re-encrypts all rows in one transaction.
+- The master key is a mounted secret file holding 32 random bytes in Base64. The server refuses to start without it, or with a key that does not match the database. `github-app serve rotate-key` re-encrypts all rows in one transaction.
 - Private keys are never returned by any page, API, or tool. Unused GitHub secrets from registration are dropped.
 - Client tokens have 256 random bits, are shown once, and are stored as SHA-256 hashes.
 - Installation tokens are kept in memory only.
